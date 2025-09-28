@@ -25,5 +25,23 @@
         "tamano_bytes": 9933,
         "timestamp": "2025-09-28T14:50:43.460584",
         "preview": "504b03040a0000000000874ee24000000000000000000000000009000000646f6350726f70732f504b030414000000080087..."
+    },
+    {
+        "id": 3,
+        "email": "cliente1@corporacion.com",
+        "nombre_guardado": "20250928145851386822_cliente1_encriptar.docx",
+        "nombre_original": "encriptar.docx",
+        "tamano_bytes": 9933,
+        "timestamp": "2025-09-28T14:59:18.598495",
+        "preview": "PK\u0003\u0004\n\u0000\u0000\u0000\u0000\u0000N@\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\t\u0000\u0000\u0000docProps/PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000..."
+    },
+    {
+        "id": 4,
+        "email": "cliente2@corporacion.com",
+        "nombre_guardado": "20250928150018090734_cliente2_contrato final.pdf",
+        "nombre_original": "contrato final.pdf",
+        "tamano_bytes": 125894,
+        "timestamp": "2025-09-28T15:00:24.449607",
+        "preview": "%PDF-1.7\n%\u00b3\r\n3 0 obj\r<</Author (barba) /Comment..."
     }
 ]

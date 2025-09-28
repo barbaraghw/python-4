@@ -14,9 +14,11 @@ app = Flask(__name__)
 # --- CONFIGURACIÓN DE RUTAS ---
 ENCRYPTED_FOLDER = "encriptado"
 DECRYPTED_FOLDER = "desencriptado"
+# La metadata de la lista de archivos desencriptados se guarda aquí:
 METADATA_FILE = os.path.join(DECRYPTED_FOLDER, "metadata.json")
 
 # --- Configuración y Carga de Claves ---
+# Nota: En una aplicación real, las llaves públicas del cliente se cargarían desde una base de datos o certificado.
 CLIENT_KEYS = {
     "cliente1@corporacion.com": "llave_publica_cliente1.pem", 
     "cliente2@corporacion.com": "llave_publica_cliente2.pem", 
@@ -25,6 +27,7 @@ CLIENT_KEYS = {
 
 SERVER_PRIVATE_KEY = None
 try:
+    # Cargar la llave privada del servidor
     with open("llave_privada_servidor.pem", "rb") as key_file:
         SERVER_PRIVATE_KEY = serialization.load_pem_private_key(key_file.read(), password=None)
     print("Clave privada del servidor cargada con éxito.")
@@ -46,9 +49,8 @@ def save_metadata(data):
 
 def verificar_firma(email, archivo_cifrado, firma):
     """Verifica la firma digital usando la clave pública del cliente."""
-    # ... (código de verificación sin cambios) ...
     if email not in CLIENT_KEYS:
-        return False, "Email de cliente no reconocido."
+        return False, "Email de cliente no reconocido o clave pública faltante."
         
     client_pub_key_path = CLIENT_KEYS[email]
     
@@ -71,10 +73,10 @@ def verificar_firma(email, archivo_cifrado, firma):
 
 def desencriptar_archivo_hibrido(clave_cifrada, iv, archivo_cifrado):
     """Desencripta la clave simétrica y luego el archivo."""
-    # ... (código de desencriptado sin cambios) ...
     if not SERVER_PRIVATE_KEY:
         raise Exception("Clave privada del servidor no disponible.")
         
+    # Desencriptar la clave simétrica (AES Key) con la llave privada RSA del servidor
     key = SERVER_PRIVATE_KEY.decrypt(
         clave_cifrada,
         padding.OAEP(
@@ -84,6 +86,7 @@ def desencriptar_archivo_hibrido(clave_cifrada, iv, archivo_cifrado):
         )
     )
 
+    # Desencriptar el archivo con la clave simétrica (AES)
     cipher = Cipher(algorithms.AES(key), modes.CFB(iv), backend=default_backend())
     decryptor = cipher.decryptor()
     
@@ -95,25 +98,23 @@ def desencriptar_archivo_hibrido(clave_cifrada, iv, archivo_cifrado):
 ## 1. POST /api/archivo: Recibe y GUARDA el archivo cifrado.
 @app.route('/api/archivo', methods=['POST'])
 def recibir_archivo():
-    """Endpoint para recibir el archivo cifrado, verificar la firma y guardarlo."""
+    """Endpoint para recibir el archivo cifrado, verificar la firma y guardarlo en ENCRYPTED_FOLDER."""
     data = request.json
     
     email = data.get('email')
     nombre_archivo = data.get('nombre_archivo', 'archivo_desconocido')
     
     try:
-        clave_cifrada = data['clave_cifrada']
-        iv = data['iv']
+        # Decodificación de Base64 para verificación y guardado
         archivo_cifrado_b64 = data['archivo_cifrado']
         firma = data['firma']
         
-        # Decodificación de Base64 para verificación y guardado
         archivo_cifrado_bytes = base64.b64decode(archivo_cifrado_b64)
         firma_bytes = base64.b64decode(firma)
     except:
         return jsonify({"error": "Datos en Base64 malformados o incompletos."}), 400
 
-    # 1. Verificar firma (Antes de guardar)
+    # 1. Verificar firma (Autenticidad)
     verificado, mensaje_verif = verificar_firma(email, archivo_cifrado_bytes, firma_bytes)
     if not verificado:
         print(f"ERROR DE SEGURIDAD: {mensaje_verif} para el cliente {email}")
@@ -122,24 +123,27 @@ def recibir_archivo():
     # 2. Guardar el archivo CIFRADO y su metadata de descifrado
     unique_id = datetime.now().strftime("%Y%m%d%H%M%S%f")
     file_prefix = f"{unique_id}_{email.split('@')[0]}"
+    # El archivo cifrado binario se guarda con extensión .enc
     encrypted_filepath = os.path.join(ENCRYPTED_FOLDER, f"{file_prefix}_{nombre_archivo}.enc")
     
-    # Payload para el descifrado
+    # Payload que contiene la información para el descifrado
     decryption_payload = {
         "email": email,
         "nombre_original": nombre_archivo,
-        "clave_cifrada": clave_cifrada,
-        "iv": iv,
-        "firma": firma,
-        "timestamp": datetime.now().isoformat()
+        "clave_cifrada": data['clave_cifrada'],
+        "iv": data['iv'],
+        "firma": data['firma'],
+        "timestamp_recepcion": datetime.now().isoformat(),
+        # Campo para asegurar que solo se procese una vez
+        "procesado": False 
     }
 
-    # Guardar archivo CIFRADO (contenido binario)
+    # Guardar archivo CIFRADO (contenido binario) en la carpeta encriptado
     with open(encrypted_filepath, 'wb') as f:
         f.write(archivo_cifrado_bytes)
     
     # Guardar metadata (en un archivo lateral JSON)
-    metadata_path = os.path.join(ENCRYPTED_FOLDER, f"{file_prefix}_metadata.json")
+    metadata_path = os.path.join(ENCRYPTED_FOLDER, f"{file_prefix}_{nombre_archivo}_metadata.json")
     with open(metadata_path, 'w') as f:
         json.dump(decryption_payload, f, indent=4)
     
@@ -149,27 +153,57 @@ def recibir_archivo():
 ## 2. GET /api/archivos/procesar: Procesa (Desencripta) los archivos cifrados.
 @app.route('/api/archivos/procesar', methods=['GET'])
 def procesar_archivos_cifrados():
-    """Busca archivos cifrados, los desencripta, los guarda y retorna la lista."""
+    """Busca archivos cifrados PENDIENTES, los desencripta, los guarda y retorna la lista."""
     processed_count = 0
-    metadata_list = load_metadata()
+    # Cargar la metadata actual de archivos DESENCRIPTADOS
+    metadata_list = load_metadata() 
+    
+    # Crear un set de nombres guardados ya procesados para evitar duplicados en DECRYPTED_FOLDER
+    processed_decrypted_filenames = {item['nombre_guardado'] for item in metadata_list} 
 
     # Iterar sobre todos los archivos en la carpeta ENCRYPTED_FOLDER
     for filename in os.listdir(ENCRYPTED_FOLDER):
         if filename.endswith(".enc"):
             encrypted_filepath = os.path.join(ENCRYPTED_FOLDER, filename)
             
-            # Buscar el archivo de metadata asociado
-            base_name = filename.rsplit('_', 1)[0] 
-            metadata_filename = f"{base_name}_metadata.json"
+            # Intentar deducir el nombre del archivo de metadata asociado
+            # Asume el patrón: unique_id_cliente_nombrearchivo.ext.enc
+            base_name_enc = filename.replace('.enc', '') 
+            metadata_filename = f"{base_name_enc}_metadata.json"
             metadata_path = os.path.join(ENCRYPTED_FOLDER, metadata_filename)
-            
+
             if not os.path.exists(metadata_path):
                 print(f"ERROR: Metadata no encontrada para {filename}. Archivo omitido.")
                 continue
 
             try:
+                # Cargar el payload
                 with open(metadata_path, 'r') as f:
                     payload = json.load(f)
+
+                # --- CONTROL DE PROCESAMIENTO ÚNICO ---
+                if payload.get('procesado') == True:
+                    continue # Salta este archivo si ya fue procesado
+                # --- FIN CONTROL DE PROCESAMIENTO ÚNICO ---
+
+                decrypted_filename = payload['nombre_original']
+                
+                # Generar el nombre de archivo único para la carpeta desencriptado
+                # Usamos el prefijo único (timestamp_cliente)
+                parts = base_name_enc.split('_', 2)
+                file_prefix = f"{parts[0]}_{parts[1]}" if len(parts) >= 2 else base_name_enc # e.g., '20250928..._cliente1'
+                unique_decrypted_filename = f"{file_prefix}_{decrypted_filename}"
+
+
+                # Verificación de integridad secundaria (por si se perdieron las listas)
+                if unique_decrypted_filename in processed_decrypted_filenames:
+                     print(f"Advertencia: El archivo desencriptado '{unique_decrypted_filename}' ya existe. Marcando cifrado como procesado.")
+                     # Si ya existe el desencriptado, marcamos el cifrado como procesado y continuamos
+                     payload['procesado'] = True
+                     with open(metadata_path, 'w') as f:
+                        json.dump(payload, f, indent=4)
+                     continue
+
 
                 # Cargar el contenido cifrado
                 with open(encrypted_filepath, 'rb') as f:
@@ -182,18 +216,13 @@ def procesar_archivos_cifrados():
                     archivo_cifrado_bytes
                 )
                 
-                # 3. Guardar el archivo DESENCRIPTADO
-                decrypted_filename = payload['nombre_original']
-                decrypted_filepath = os.path.join(DECRYPTED_FOLDER, decrypted_filename)
-                
-                # Asegurar un nombre único si ya existe (opcional pero recomendado)
-                unique_decrypted_filename = f"{base_name}_{decrypted_filename}"
+                # 2. Guardar el archivo DESENCRIPTADO
                 decrypted_filepath = os.path.join(DECRYPTED_FOLDER, unique_decrypted_filename)
-
+                
                 with open(decrypted_filepath, 'wb') as f:
                     f.write(archivo_desencriptado)
                 
-                # 4. Actualizar metadata para el visor
+                # 3. Actualizar metadata para el visor
                 new_entry = {
                     "id": len(metadata_list),
                     "email": payload['email'],
@@ -201,21 +230,28 @@ def procesar_archivos_cifrados():
                     "nombre_original": payload['nombre_original'],
                     "tamano_bytes": len(archivo_desencriptado),
                     "timestamp": datetime.now().isoformat(),
-                    "preview": archivo_desencriptado[:50].hex() + "..." 
+                    # Aseguramos que la vista previa sea legible si el contenido es de texto
+                    "preview": archivo_desencriptado[:50].decode('utf-8', errors='ignore') + "..." 
                 }
                 metadata_list.append(new_entry)
                 processed_count += 1
 
-                # 5. Mover/Eliminar archivos cifrados (para evitar reprocesar)
-                os.remove(encrypted_filepath)
-                os.remove(metadata_path)
+                # 4. --- MARCAR COMO PROCESADO (Persistencia del estado) ---
+                payload['procesado'] = True
+                payload['timestamp_procesado'] = datetime.now().isoformat()
+                with open(metadata_path, 'w') as f:
+                    json.dump(payload, f, indent=4)
+                # --- FIN MARCAR COMO PROCESADO ---
+                
+                # Los archivos cifrados y su metadata (ahora marcados como procesados)
+                # PERMANECEN en ENCRYPTED_FOLDER.
 
             except Exception as e:
                 print(f"ERROR al procesar {filename}: {e}")
-                # Podrías mover los archivos fallidos a una carpeta "errores"
+                # El archivo cifrado permanece en 'encriptado' si falla el descifrado
 
     save_metadata(metadata_list)
-    print(f"Procesamiento finalizado. {processed_count} archivos desencriptados.")
+    print(f"Procesamiento finalizado. {processed_count} nuevos archivos desencriptados.")
     
     # Devolver la lista final para el visor
     return jsonify(metadata_list), 200
@@ -233,11 +269,11 @@ def descargar_archivo_desencriptado(filename):
         return jsonify({"error": f"Archivo no encontrado: {filename}"}), 404
         
     try:
-        # Usamos send_file para enviar el archivo directamente sin archivos temporales extra
+        # Usamos send_file para enviar el archivo directamente
         return send_file(
             filepath,
             as_attachment=True,
-            download_name=filename,
+            download_name=filename.split('_', 2)[-1], # Envía el nombre original (sin timestamp/email)
             mimetype='application/octet-stream' 
         )
     except Exception as e:
