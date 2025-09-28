@@ -1,0 +1,29 @@
+[
+    {
+        "id": 0,
+        "email": "cliente1@corporacion.com",
+        "nombre_guardado": "20250928144541763497_cliente1_objetivos.docx",
+        "nombre_original": "objetivos.docx",
+        "tamano_bytes": 10919,
+        "timestamp": "2025-09-28T14:46:01.750540",
+        "preview": "504b03040a0000000000874ee24000000000000000000000000009000000646f6350726f70732f504b030414000000080087..."
+    },
+    {
+        "id": 1,
+        "email": "cliente1@corporacion.com",
+        "nombre_guardado": "20250928144817458148_cliente1_objetivos.docx",
+        "nombre_original": "objetivos.docx",
+        "tamano_bytes": 10919,
+        "timestamp": "2025-09-28T14:48:26.262913",
+        "preview": "504b03040a0000000000874ee24000000000000000000000000009000000646f6350726f70732f504b030414000000080087..."
+    },
+    {
+        "id": 2,
+        "email": "cliente2@corporacion.com",
+        "nombre_guardado": "20250928145037282800_cliente2_encriptar.docx",
+        "nombre_original": "encriptar.docx",
+        "tamano_bytes": 9933,
+        "timestamp": "2025-09-28T14:50:43.460584",
+        "preview": "504b03040a0000000000874ee24000000000000000000000000009000000646f6350726f70732f504b030414000000080087..."
+    }
+]
